@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MicroGPT-128V-16D — Step-by-Step Next-Token Generation Observer</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #172033;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-dark: #0284c7;
+      --accent: #a78bfa;
+      --success: #34d399;
+      --warning: #fbbf24;
+      --danger: #f87171;
+      --font-mono: "JetBrains Mono", "Fira Code", "SFMono-Regular", Consolas, monospace;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    header {
+      background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title-group h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .title-group p {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      color: var(--primary);
+    }
+    main {
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 16px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-subtitle {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .controls-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .control-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select, input[type="text"], button {
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      padding: 6px 10px;
+    }
+    select, input[type="text"] {
+      font-family: var(--font-mono);
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--primary);
+      background: #243249;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--primary-dark);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #0369a1;
+    }
+    .token-tape {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      min-height: 54px;
+    }
+    .tok-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .tok-chip.generated {
+      border-color: var(--primary);
+      background: rgba(56, 189, 248, 0.12);
+    }
+    .tok-chip.active-pos {
+      outline: 2px solid var(--accent);
+    }
+    .tok-chip.next-pred {
+      background: rgba(52, 211, 153, 0.16);
+      border: 1px dashed var(--success);
+      color: var(--success);
+      font-weight: 700;
+    }
+    .tok-pos { color: var(--muted); font-size: 10.5px; }
+    .tok-id { color: var(--muted); font-size: 10.5px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 16px;
+    }
+    @media (max-width: 1100px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+    th, td {
+      padding: 5px 7px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      text-align: left;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bar-track {
+      width: 100%;
+      height: 14px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.2s ease;
+    }
+    .bar-fill.winner { background: var(--success); }
+    .stage-flow {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 6px;
+    }
+    @media (max-width: 1100px) {
+      .stage-flow { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stage-box {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 8px;
+      font-size: 11px;
+    }
+    .stage-box .st-num {
+      font-family: var(--font-mono);
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 10.5px;
+    }
+    .stage-box .st-name {
+      font-weight: 600;
+      margin: 2px 0;
+    }
+    .stage-box .st-shape {
+      font-family: var(--font-mono);
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+    .head-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .head-tab {
+      padding: 4px 9px;
+      font-size: 11.5px;
+      border-radius: 5px;
+    }
+    .head-tab.active {
+      background: var(--primary-dark);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .vocab-drawer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      max-height: 120px;
+      overflow-y: auto;
+      padding: 6px;
+      background: var(--panel-alt);
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .vocab-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .vocab-pill:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-group">
+      <h1>MicroGPT-128V-16D — Step-by-Step Next-Token Generation Observer</h1>
+      <p>Inference-Only Decoder Transformer | Known Analytical Parameter Set (6,888 Parameters, |V| = 128 Tokens, d_model = 16, H = 4, d_ff = 40)</p>
+    </div>
+    <div class="badge-row">
+      <span class="badge">|V| = 128 Tokens</span>
+      <span class="badge">d_model = 16 (||LN(x)||₂ = 4.0000)</span>
+      <span class="badge">H = 4 Heads (d_k = 4)</span>
+      <span class="badge">d_ff = 40 Memory Rules</span>
+      <span class="badge">Θ = 6,888 Parameters</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. Control Deck -->
+    <section class="card">
+      <div class="controls-grid">
+        <div class="control-group">
+          <label for="presetSelect"><strong>Preset Prompt:</strong></label>
+          <select id="presetSelect">
+            <option value="<BOS>">Physical #1: &lt;BOS&gt; → the cat sat on the mat &lt;EOS&gt;</option>
+            <option value="<BOS> a quick">Physical #2: &lt;BOS&gt; a quick → dog ran in the garden &lt;EOS&gt;</option>
+            <option value="<BOS> a">AI #1: &lt;BOS&gt; a → small model predicts tokens &lt;EOS&gt;</option>
+            <option value="<BOS> the neural">AI #2: &lt;BOS&gt; the neural → transformer encodes vectors &lt;EOS&gt;</option>
+            <option value="<BOS> this">AI #3: &lt;BOS&gt; this → algorithm predicts tokens &lt;EOS&gt;</option>
+            <option value="<BOS> a smart">Academic #1: &lt;BOS&gt; a smart → student reads books &lt;EOS&gt;</option>
+            <option value="<BOS> every">Academic #2: &lt;BOS&gt; every → professor writes papers &lt;EOS&gt;</option>
+            <option value="<BOS> the clinical">Medical: &lt;BOS&gt; the clinical → doctor treats patients &lt;EOS&gt;</option>
+            <option value="<BOS> a cosmic">Astronomy: &lt;BOS&gt; a cosmic → telescope observes stars &lt;EOS&gt;</option>
+          </select>
+          <button id="btnReset">⏮ Reset Prompt</button>
+          <button id="btnPrev">◀ Prev Step</button>
+          <button id="btnNext" class="btn-primary">Step +1: Predict &amp; Append Next Token ▶</button>
+          <button id="btnPlay">▶ Auto-Play</button>
+        </div>
+
+        <div class="control-group">
+          <label>Decode:
+            <select id="strategySelect">
+              <option value="greedy">Greedy (argmax)</option>
+              <option value="sampling">Temperature Sampling</option>
+              <option value="top_k">Top-k Sampling (k=4)</option>
+            </select>
+          </label>
+          <label>Temp τ:
+            <input id="tempSlider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" style="width:90px;vertical-align:middle;" />
+            <span id="tempLabel" style="font-family:var(--font-mono);font-weight:700;">1.0</span>
+          </label>
+          <label style="cursor:pointer;color:var(--warning);font-weight:600;">
+            <input id="ablateHead1" type="checkbox" style="vertical-align:middle;" />
+            Ablate Head 1 (Prep Router)
+          </label>
+        </div>
+      </div>
+
+      <!-- Live Autoregressive Token Tape -->
+      <div style="margin-top:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span style="color:var(--muted);font-weight:600;">Live Autoregressive Token String (Click any token in the 128-token drawer below to append manually):</span>
+          <span id="stepCounterLabel" style="font-family:var(--font-mono);color:var(--primary);"></span>
+        </div>
+        <div id="tokenTape" class="token-tape"></div>
+      </div>
+
+      <!-- 8-Stage Pipeline Shape Summary -->
+      <div id="stageFlow" class="stage-flow" style="margin-top:12px;"></div>
+    </section>
+
+    <!-- 2. Middle Grid: Stage 7-8 Next-Token Logits & Stage 4 Causal Self-Attention -->
+    <div class="grid-2">
+      <!-- Stage 7 & 8: Next-Token Prediction -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Stage 7 &amp; 8 — Unembedding Logits (W_LM [16, 128]) &amp; Softmax Probabilities</div>
+          <div class="card-subtitle">logits = LN_f(h²)[T-1] @ W_LM + b_LM → P(w | w_{&lt;T})</div>
+        </div>
+        <div id="logitsTableContainer"></div>
+      </section>
+
+      <!-- Stage 4: Multi-Head Causal Self-Attention -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Stage 4 — 4-Head Causal Self-Attention Weights A_h [T, T]</div>
+          <div class="head-tabs" id="headTabs"></div>
+        </div>
+        <div id="headRoleSubtitle" style="color:var(--muted);font-size:12px;margin-bottom:8px;"></div>
+        <div id="attentionMatrixContainer" style="overflow-x:auto;"></div>
+      </section>
+    </div>
+
+    <!-- 3. Bottom Grid: Stage 6 FFN Key-Value Memory & 16D Residual Stream Evolution -->
+    <div class="grid-2">
+      <!-- Stage 6: Position-Wise FFN Key-Value Memory -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Stage 6 — FFN Key-Value Memory Rules (W_1 [16, 40], GELU, W_2 [40, 16])</div>
+          <div class="card-subtitle">ffn_pre[j] = 24.0 × (cos θ_j − 0.90) &gt; 0 ⇔ cos θ_j &gt; 0.900</div>
+        </div>
+        <div id="ffnTableContainer"></div>
+      </section>
+
+      <!-- Stages 2-7: 16D Residual Stream Evolution -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Stages 2–7 — 16D Residual Stream Vector Evolution at Last Position (T-1)</div>
+          <div class="card-subtitle">d_model = 16 Orthogonal Semantic-Lexical Channels</div>
+        </div>
+        <div id="residualTableContainer" style="overflow-x:auto;"></div>
+      </section>
+    </div>
+
+    <!-- 4. Autoregressive Step History & 128-Token Vocabulary Drawer -->
+    <div class="grid-2">
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Autoregressive Generation History Log (Step-by-Step Appending Trace)</div>
+          <div class="card-subtitle">Tracks T → T+1 sequence growth across steps</div>
+        </div>
+        <div id="historyLogContainer" style="overflow-x:auto;"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">Complete 128-Token Vocabulary Explorer (Click Token to Append to Context)</div>
+          <div class="card-subtitle">8 Syntactic Categories × 5 Semantic Domains</div>
+        </div>
+        <div id="vocabDrawer" class="vocab-drawer"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const MODEL_DATA = {"vocabulary": ["<PAD>", "<BOS>", "<EOS>", ".", "the", "a", "an", "this", "that", "every", "some", "each", "small", "quick", "warm", "bright", "smart", "curious", "careful", "diligent", "neural", "deep", "compact", "modern", "healthy", "clinical", "genetic", "cellular", "distant", "cosmic", "orbital", "stellar", "cat", "dog", "bird", "fox", "rabbit", "horse", "student", "professor", "researcher", "scholar", "scientist", "teacher", "model", "network", "transformer", "algorithm", "decoder", "system", "doctor", "biologist", "surgeon", "enzyme", "neuron", "telescope", "satellite", "astronaut", "planet", "probe", "sat", "slept", "jumped", "ran", "walked", "reads", "studies", "writes", "analyzes", "explains", "predicts", "encodes", "generates", "computes", "attends", "treats", "examines", "heals", "regulates", "binds", "observes", "orbits", "explores", "tracks", "on", "in", "near", "under", "inside", "across", "with", "from", "into", "through", "by", "toward", "mat", "rug", "garden", "forest", "hill", "books", "papers", "theorems", "lectures", "notes", "tokens", "vectors", "embeddings", "logits", "weights", "patients", "cells", "proteins", "tissues", "genes", "stars", "galaxies", "comets", "moons", "quietly", "carefully", "accurately", "rapidly", "gently", "precisely", "clearly", "deeply"], "categories": [{"name": "Control & Punctuation", "start": 0, "end": 3, "desc": "Sequence framing (<PAD>, <BOS>, <EOS>, .)"}, {"name": "Determiners & Quantifiers", "start": 4, "end": 11, "desc": "Noun-phrase starters (the, a, every, this, ...)"}, {"name": "Adjectives (5 Domains)", "start": 12, "end": 31, "desc": "Pre-nominal modifiers (small, quick, smart, neural, clinical, cosmic, ...)"}, {"name": "Subject Nouns (5 Domains)", "start": 32, "end": 59, "desc": "Clause agents (cat, dog, student, professor, model, transformer, doctor, telescope, ...)"}, {"name": "Verbs (5 Domains)", "start": 60, "end": 83, "desc": "Action predicates (sat, ran, reads, writes, predicts, encodes, treats, observes, ...)"}, {"name": "Prepositions", "start": 84, "end": 95, "desc": "Spatial/relational linkers (on, in, near, under, with, through, ...)"}, {"name": "Object Nouns (5 Domains)", "start": 96, "end": 119, "desc": "Clause targets (mat, garden, books, papers, tokens, vectors, patients, stars, ...)"}, {"name": "Adverbs", "start": 120, "end": 127, "desc": "Manner modifiers (quietly, carefully, accurately, rapidly, ...)"}], "dim_meanings": {"0": "Syntactic Role \u2014 Control / Sequence Boundary (+<BOS>, -<EOS>, -.)", "1": "Syntactic Role \u2014 Determiner / Quantifier ('the', 'a', 'every', 'this', ...)", "2": "Syntactic Role \u2014 Adjective / Modifier ('small', 'quick', 'smart', 'neural', ...)", "3": "Syntactic Role \u2014 Subject Noun ('cat', 'dog', 'student', 'model', 'doctor', ...)", "4": "Syntactic Role \u2014 Verb / Predicate ('sat', 'ran', 'reads', 'predicts', 'treats', ...)", "5": "Syntactic Role \u2014 Preposition ('on', 'in', 'near', 'under', ...)", "6": "Syntactic Role \u2014 Object Noun / Adverb ('mat', 'garden', 'books', 'tokens', ...)", "7": "Semantic Domain 0 \u2014 Physical / Everyday / Nature ('cat', 'dog', 'sat', 'mat', 'garden')", "8": "Semantic Domain 1 \u2014 Academic / Scholarship ('smart', 'student', 'professor', 'reads', 'books')", "9": "Semantic Domain 2 \u2014 AI / Language Modeling ('neural', 'model', 'transformer', 'predicts', 'tokens')", "10": "Semantic Domain 3 \u2014 Medicine / Biology ('clinical', 'doctor', 'treats', 'patients', 'cells')", "11": "Semantic Domain 4 \u2014 Astronomy / Space ('cosmic', 'telescope', 'observes', 'stars', 'galaxies')", "12": "Lexical Sub-Identity Bit 0 (3D Hypercube X-axis \u00b12.4 within category)", "13": "Lexical Sub-Identity Bit 1 (3D Hypercube Y-axis \u00b12.4 within category)", "14": "Lexical Sub-Identity Bit 2 (3D Hypercube Z-axis \u00b12.4 within category)", "15": "Attention-Routed Context Register (written by Head 1 to disambiguate prepositional phrases)"}, "ffn_rules": [{"index": 0, "context": ["<BOS>"], "target": "the", "description": "N00 [BOS->Det 'the']      : Start '<BOS>' -> Predict default determiner 'the'"}, {"index": 1, "context": ["<BOS>", "the"], "target": "cat", "description": "N01 [Init 'the'->'cat']   : Initial 'the' (no prior preposition) -> Predict subject 'cat'"}, {"index": 2, "context": ["<BOS>", "a"], "target": "small", "description": "N02 [Det 'a'->'small']    : Indefinite determiner 'a' -> Predict adjective 'small'"}, {"index": 3, "context": ["<BOS>", "every"], "target": "professor", "description": "N03 [Det 'every'->Subj]   : Quantifier 'every' -> Predict subject 'professor'"}, {"index": 4, "context": ["<BOS>", "a", "small"], "target": "model", "description": "N04 [Adj 'small'->Subj]   : Modifier 'small' -> Predict AI subject 'model'"}, {"index": 5, "context": ["<BOS>", "a", "quick"], "target": "dog", "description": "N05 [Adj 'quick'->Subj]   : Modifier 'quick' -> Predict Physical subject 'dog'"}, {"index": 6, "context": ["<BOS>", "a", "smart"], "target": "student", "description": "N06 [Adj 'smart'->Subj]   : Modifier 'smart' -> Predict Academic subject 'student'"}, {"index": 7, "context": ["<BOS>", "the", "neural"], "target": "transformer", "description": "N07 [Adj 'neural'->Subj]  : Modifier 'neural' -> Predict AI subject 'transformer'"}, {"index": 8, "context": ["<BOS>", "the", "clinical"], "target": "doctor", "description": "N08 [Adj 'clinical'->Subj]: Modifier 'clinical' -> Predict Medical subject 'doctor'"}, {"index": 9, "context": ["<BOS>", "a", "cosmic"], "target": "telescope", "description": "N09 [Adj 'cosmic'->Subj]  : Modifier 'cosmic' -> Predict Astronomy subject 'telescope'"}, {"index": 10, "context": ["<BOS>", "the", "cat"], "target": "sat", "description": "N10 [Subj 'cat'->Verb]    : Physical subject 'cat' -> Predict verb 'sat'"}, {"index": 11, "context": ["<BOS>", "a", "quick", "dog"], "target": "ran", "description": "N11 [Subj 'dog'->Verb]    : Physical subject 'dog' -> Predict verb 'ran'"}, {"index": 12, "context": ["<BOS>", "a", "small", "model"], "target": "predicts", "description": "N12 [Subj 'model'->Verb]  : AI subject 'model' -> Predict verb 'predicts'"}, {"index": 13, "context": ["<BOS>", "the", "neural", "transformer"], "target": "encodes", "description": "N13 [Subj 'transformer']  : AI subject 'transformer' -> Predict verb 'encodes'"}, {"index": 14, "context": ["<BOS>", "a", "smart", "student"], "target": "reads", "description": "N14 [Subj 'student'->Verb]: Academic subject 'student' -> Predict verb 'reads'"}, {"index": 15, "context": ["<BOS>", "every", "professor"], "target": "writes", "description": "N15 [Subj 'professor']    : Academic subject 'professor' -> Predict verb 'writes'"}, {"index": 16, "context": ["<BOS>", "the", "clinical", "doctor"], "target": "treats", "description": "N16 [Subj 'doctor'->Verb] : Medical subject 'doctor' -> Predict verb 'treats'"}, {"index": 17, "context": ["<BOS>", "a", "cosmic", "telescope"], "target": "observes", "description": "N17 [Subj 'telescope']    : Astronomy subject 'telescope' -> Predict verb 'observes'"}, {"index": 18, "context": ["<BOS>", "the", "cat", "sat"], "target": "on", "description": "N18 [Verb 'sat'->Prep]    : Intransitive verb 'sat' -> Predict preposition 'on'"}, {"index": 19, "context": ["<BOS>", "a", "quick", "dog", "ran"], "target": "in", "description": "N19 [Verb 'ran'->Prep]    : Motion verb 'ran' -> Predict preposition 'in'"}, {"index": 20, "context": ["<BOS>", "a", "small", "model", "predicts"], "target": "tokens", "description": "N20 [Verb 'predicts'->Obj]: AI verb 'predicts' -> Predict object 'tokens'"}, {"index": 21, "context": ["<BOS>", "the", "neural", "transformer", "encodes"], "target": "vectors", "description": "N21 [Verb 'encodes'->Obj] : AI verb 'encodes' -> Predict object 'vectors'"}, {"index": 22, "context": ["<BOS>", "a", "smart", "student", "reads"], "target": "books", "description": "N22 [Verb 'reads'->Obj]   : Academic verb 'reads' -> Predict object 'books'"}, {"index": 23, "context": ["<BOS>", "every", "professor", "writes"], "target": "papers", "description": "N23 [Verb 'writes'->Obj]  : Academic verb 'writes' -> Predict object 'papers'"}, {"index": 24, "context": ["<BOS>", "the", "clinical", "doctor", "treats"], "target": "patients", "description": "N24 [Verb 'treats'->Obj]  : Medical verb 'treats' -> Predict object 'patients'"}, {"index": 25, "context": ["<BOS>", "a", "cosmic", "telescope", "observes"], "target": "stars", "description": "N25 [Verb 'observes'->Obj]: Astronomy verb 'observes' -> Predict object 'stars'"}, {"index": 26, "context": ["<BOS>", "the", "cat", "sat", "on"], "target": "the", "description": "N26 [Prep 'on'->Det]      : Preposition 'on' -> Predict determiner 'the'"}, {"index": 27, "context": ["<BOS>", "a", "quick", "dog", "ran", "in"], "target": "the", "description": "N27 [Prep 'in'->Det]      : Preposition 'in' -> Predict determiner 'the'"}, {"index": 28, "context": ["<BOS>", "the", "cat", "sat", "on", "the"], "target": "mat", "description": "N28 [Routed 'on the']     : 'the' + Head-1 routed 'on' (dim15+, dim7+) -> Predict 'mat'"}, {"index": 29, "context": ["<BOS>", "a", "quick", "dog", "ran", "in", "the"], "target": "garden", "description": "N29 [Routed 'in the']     : 'the' + Head-1 routed 'in' (dim15+, dim8+) -> Predict 'garden'"}, {"index": 30, "context": ["<BOS>", "the", "cat", "sat", "on", "the", "mat"], "target": "<EOS>", "description": "N30 [Obj 'mat'->EOS]      : Completed object 'mat' -> Predict '<EOS>'"}, {"index": 31, "context": ["<BOS>", "a", "quick", "dog", "ran", "in", "the", "garden"], "target": "<EOS>", "description": "N31 [Obj 'garden'->EOS]   : Completed object 'garden' -> Predict '<EOS>'"}, {"index": 32, "context": ["<BOS>", "a", "small", "model", "predicts", "tokens"], "target": "<EOS>", "description": "N32 [Obj 'tokens'->EOS]   : Completed object 'tokens' -> Predict '<EOS>'"}, {"index": 33, "context": ["<BOS>", "the", "neural", "transformer", "encodes", "vectors"], "target": "<EOS>", "description": "N33 [Obj 'vectors'->EOS]  : Completed object 'vectors' -> Predict '<EOS>'"}, {"index": 34, "context": ["<BOS>", "a", "smart", "student", "reads", "books"], "target": "<EOS>", "description": "N34 [Obj 'books'->EOS]    : Completed object 'books' -> Predict '<EOS>'"}, {"index": 35, "context": ["<BOS>", "every", "professor", "writes", "papers"], "target": "<EOS>", "description": "N35 [Obj 'papers'->EOS]   : Completed object 'papers' -> Predict '<EOS>'"}, {"index": 36, "context": ["<BOS>", "the", "clinical", "doctor", "treats", "patients"], "target": "<EOS>", "description": "N36 [Obj 'patients'->EOS] : Completed object 'patients' -> Predict '<EOS>'"}, {"index": 37, "context": ["<BOS>", "a", "cosmic", "telescope", "observes", "stars"], "target": "<EOS>", "description": "N37 [Obj 'stars'->EOS]    : Completed object 'stars' -> Predict '<EOS>'"}, {"index": 38, "context": ["<BOS>", "this"], "target": "algorithm", "description": "N38 [Det 'this'->Subj]    : Demonstrative 'this' -> Predict AI subject 'algorithm'"}, {"index": 39, "context": ["<BOS>", "this", "algorithm"], "target": "predicts", "description": "N39 [Subj 'algorithm']    : AI subject 'algorithm' -> Predict verb 'predicts'"}], "weights": {"W_E": [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [3.7688, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, -0.7312, 1.6688, 1.6688, 1.6688, -0.7312], [-3.7688, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, 0.7312, -1.6688, -1.6688, -1.6688, 0.7312], [-3.5375, 0.2625, 0.2625, 0.2625, 0.2625, 0.2625, 2.2625, 0.2625, 0.2625, 0.2625, 0.2625, 0.2625, 2.6625, -2.1375, -2.1375, 0.2625], [-0.7, 3.3, -0.7, -0.7, -0.7, -0.7, -0.7, -0.7, -0.7, -0.7, -0.7, -0.7, 1.7, 1.7, 1.7, -0.7], [-0.4, 3.6, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, 2.0, 2.0, -2.8, -0.4], [-0.4, 3.6, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, 2.0, -2.8, 2.0, -0.4], [-0.1, 3.9, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, 2.3, -2.5, -2.5, -0.1], [-0.4, 3.6, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -0.4, -2.8, 2.0, 2.0, -0.4], [-0.1, 3.9, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -2.5, 2.3, -2.5, -0.1], [-0.1, 3.9, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -0.1, -2.5, -2.5, 2.3, -0.1], [0.2, 4.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, -2.2, -2.2, -2.2, 0.2], [-0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, 2.125, -2.675, -2.675, -0.275], [-0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, -0.275, -2.675, 2.125, -2.675, -0.275], [-0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, -2.675, 2.125, -2.675, -0.275], [-0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -2.675, 2.125, -2.675, -0.275], [-0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.125, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 2.725, 2.125, -2.675, -2.675, -0.275], [-0.8688, -0.8688, -0.8688, -0.8688, -0.8688, 3.3312, -0.8688, 1.6312, -0.8688, -0.8688, -0.8688, -0.8688, 1.5312, 1.5312, 1.5312, -0.8688], [-0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 3.6312, -0.5688, -0.5688, 1.9312, -0.5688, -0.5688, -0.5688, 1.8312, 1.8312, -2.9688, -0.5688], [-0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 3.6312, -0.5688, -0.5688, -0.5688, 1.9312, -0.5688, -0.5688, 1.8312, -2.9688, 1.8312, -0.5688], [-0.2688, -0.2688, -0.2688, -0.2688, -0.2688, 3.9312, -0.2688, -0.2688, -0.2688, -0.2688, 2.2312, -0.2688, 2.1312, -2.6688, -2.6688, -0.2688], [-0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 3.6312, -0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 1.9312, -2.9688, 1.8312, 1.8312, -0.5688], [-0.2687, -0.2687, -0.2687, -0.2687, -0.2687, 3.9312, -0.2687, 2.2312, -0.2687, -0.2687, -0.2687, -0.2687, -2.6687, 2.1312, -2.6687, -0.2687], [-0.2688, -0.2688, -0.2688, -0.2688, -0.2688, 3.9312, -0.2688, -0.2688, 2.2312, -0.2688, -0.2688, -0.2688, -2.6688, -2.6688, 2.1312, -0.2688], [0.0312, 0.0312, 0.0312, 0.0312, 0.0312, 4.2312, 0.0312, 0.0312, 0.0312, 2.5312, 0.0312, 0.0312, -2.3688, -2.3688, -2.3688, 0.0312], [-0.8688, -0.8688, -0.8688, -0.8688, -0.8688, 3.3312, -0.8688, -0.8688, -0.8688, -0.8688, 1.6312, -0.8688, 1.5312, 1.5312, 1.5312, -0.8688], [-0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 3.6312, -0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 1.9312, 1.8312, 1.8312, -2.9688, -0.5688], [-0.5688, -0.5688, -0.5688, -0.5688, -0.5688, 3.6312, -0.5688, 1.9312, -0.5688, -0.5688, -0.5688, -0.5688, 1.8312, -2.9688, 1.8312, -0.5688], [-0.2688, -0.2688, -0.2688, -0.2688, -0.2688, 3.9312, -0.2688, -0.2688, 2.2312, -0.2688, -0.2688, -0.2688, 2.1312, -2.6688, -2.6688, -0.2688], [-0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.925, 2.125, -0.875, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, 2.425, -0.575, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 3.525, 2.725, -0.275, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, 2.425, -0.575, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.925, -0.875, 2.125, -0.875, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, 2.425, -0.575, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 3.525, -0.275, 2.725, -0.275, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, 2.425, -0.575, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, 2.125, -0.875, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, 2.725, -0.275, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, 2.425, -0.575, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, 2.125, -0.875, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, 2.725, -0.275, 2.125, -2.675, -2.675, -0.275], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, 2.425, -0.575, -2.975, 1.825, 1.825, -0.575], [-0.875, -0.875, -0.875, -0.875, -0.875, -0.875, 2.925, -0.875, -0.875, -0.875, -0.875, 2.125, 1.525, 1.525, 1.525, -0.875], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, 1.825, -2.975, -0.575], [-0.575, -0.575, -0.575, -0.575, -0.575, -0.575, 3.225, -0.575, -0.575, -0.575, -0.575, 2.425, 1.825, -2.975, 1.825, -0.575], [-0.275, -0.275, -0.275, -0.275, -0.275, -0.275, 3.525, -0.275, -0.275, -0.275, -0.275, 2.725, 2.125, -2.675, -2.675, -0.275], [-0.825, -0.825, -0.825, -0.825, 1.975, -0.825, 2.375, -0.825, -0.825, -0.825, -0.825, -0.825, 1.575, 1.575, 1.575, -0.825], [-0.525, -0.525, -0.525, -0.525, 2.275, -0.525, 2.675, -0.525, -0.525, -0.525, -0.525, -0.525, 1.875, 1.875, -2.925, -0.525], [-0.525, -0.525, -0.525, -0.525, 2.275, -0.525, 2.675, -0.525, -0.525, -0.525, -0.525, -0.525, 1.875, -2.925, 1.875, -0.525], [-0.225, -0.225, -0.225, -0.225, 2.575, -0.225, 2.975, -0.225, -0.225, -0.225, -0.225, -0.225, 2.175, -2.625, -2.625, -0.225], [-0.525, -0.525, -0.525, -0.525, 2.275, -0.525, 2.675, -0.525, -0.525, -0.525, -0.525, -0.525, -2.925, 1.875, 1.875, -0.525], [-0.225, -0.225, -0.225, -0.225, 2.575, -0.225, 2.975, -0.225, -0.225, -0.225, -0.225, -0.225, -2.625, 2.175, -2.625, -0.225], [-0.225, -0.225, -0.225, -0.225, 2.575, -0.225, 2.975, -0.225, -0.225, -0.225, -0.225, -0.225, -2.625, -2.625, 2.175, -0.225], [0.075, 0.075, 0.075, 0.075, 2.875, 0.075, 3.275, 0.075, 0.075, 0.075, 0.075, 0.075, -2.325, -2.325, -2.325, 0.075]], "W_P": [[0.03, 0.0, -0.03, -0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0263, 0.0144, -0.0263, -0.0144, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0162, 0.0252, -0.0162, -0.0252, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0021, 0.0299, -0.0021, -0.0299, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.0125, 0.0273, 0.0125, -0.0273, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.024, 0.018, 0.024, -0.018, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.0297, 0.0042, 0.0297, -0.0042, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.0281, -0.0105, 0.0281, 0.0105, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.0196, -0.0227, 0.0196, 0.0227, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [-0.0063, -0.0293, 0.0063, 0.0293, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0085, -0.0288, -0.0085, 0.0288, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0213, -0.0212, -0.0213, 0.0212, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "ln1_gamma": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], "ln1_beta": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_Q": [[1.0, 0.0, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 3.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "b_Q": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_K": [[1.0, 0.0, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "b_K": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_V": [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.2, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], "b_V": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_O": [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0]], "b_O": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "ln2_gamma": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], "ln2_beta": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_1": [[3.4984, -0.262, -0.1717, -0.0191, -0.4779, -0.1809, -0.4779, -0.3276, -0.1556, -0.1642, -0.4774, -0.1943, -0.4734, -0.1669, -0.4862, -0.1876, -0.3653, -0.3649, -0.4859, 0.0661, -0.4435, -0.1785, -0.495, -0.2002, -0.3636, -0.3634, -0.4998, -0.5181, -0.6951, -0.7281, -0.5069, -0.2182, -0.4295, -0.1878, -0.5025, -0.2134, -0.3675, -0.3674, -0.0191, 0.0856], [-0.309, 3.2011, 3.7185, 4.0493, -0.4721, -0.1731, -0.4721, -0.3207, -0.1483, -0.1569, -0.4715, -0.1702, -0.4511, -0.1445, -0.4683, -0.1797, -0.3432, -0.3428, -0.4679, 0.1003, -0.4117, -0.1465, -0.4694, -0.1759, -0.3324, -0.3322, -0.4737, -0.4832, 0.8925, 0.8984, -0.4849, -0.203, -0.396, -0.1541, -0.4755, -0.1787, -0.3347, -0.3347, 4.0493, 0.0928], [-0.3342, -0.3076, -0.223, -0.0728, 1.9552, 3.0903, 1.9552, 2.595, 2.8774, 2.888, -0.4985, -0.198, -0.4768, -0.1703, -0.4889, -0.2159, -0.3686, -0.3683, -0.4887, 0.0876, -0.4235, -0.1584, -0.479, -0.2038, -0.344, -0.3438, -0.4834, -0.4782, -0.6763, -0.7042, -0.4684, -0.1694, -0.3912, -0.1493, -0.4716, -0.1916, -0.3301, -0.33, -0.0728, 0.0596], [-0.309, -0.2973, -0.2114, -0.0607, -0.5046, -0.2169, -0.5046, -0.3598, -0.1889, -0.1977, 1.9704, 3.0796, 2.5503, 2.8672, 1.9399, 3.0978, 2.6238, 2.6278, -0.5067, 0.0534, -0.4554, -0.1904, -0.5046, -0.2281, -0.3751, -0.375, -0.5095, -0.5131, -0.6928, -0.7178, -0.4904, -0.1847, -0.4247, -0.183, -0.4986, -0.2263, -0.3628, -0.3628, -0.0607, 3.1013], [-0.309, -0.2848, -0.1974, -0.046, -0.4884, -0.195, -0.4884, -0.3402, -0.1686, -0.1773, -0.4879, -0.1962, -0.4751, -0.1686, -0.4876, -0.2018, -0.3669, -0.3666, 1.9728, 3.3386, 2.6088, 2.885, 1.9583, 3.1134, 2.6237, 2.6259, -0.4916, -0.4982, -0.6857, -0.7161, -0.4876, -0.1938, -0.4104, -0.1686, -0.4871, -0.2025, -0.3488, -0.3487, -0.046, 0.0726], [-0.309, -0.2848, -0.1974, -0.046, -0.4884, -0.195, -0.4884, -0.3402, -0.1686, -0.1773, -0.4879, -0.1962, -0.4751, -0.1686, -0.4876, -0.2018, -0.3669, -0.3666, -0.4873, 0.0768, -0.4335, -0.1684, -0.487, -0.202, -0.3538, -0.3536, 2.2583, 2.99, -0.6857, -0.7161, -0.4876, -0.1938, -0.4104, -0.1686, -0.4871, -0.2025, -0.3488, -0.3487, -0.046, 0.0726], [-0.309, -0.2848, -0.1974, -0.046, -0.4884, -0.195, -0.4884, -0.3402, -0.1686, -0.1773, -0.4879, -0.1962, -0.4751, -0.1686, -0.4876, -0.2018, -0.3669, -0.3666, -0.4873, 0.0768, -0.4335, -0.1684, -0.487, -0.202, -0.3538, -0.3536, -0.4916, -0.4982, -0.6857, -0.7161, 1.9795, 3.1062, 2.6179, 2.8842, 1.9567, 3.1109, 2.6164, 2.6179, -0.046, 0.0726], [-1.3682, -1.4052, -0.8576, -0.2211, 3.8044, 1.4756, -1.4712, -1.5207, -1.1759, -1.1649, 3.7605, 1.4925, 0.3078, -1.18, -1.4714, -1.2444, -1.5097, -1.5089, 3.7792, 1.6888, -0.3097, -1.1789, -1.469, -1.2408, -1.5111, -1.5098, 3.5536, 2.5887, 0.3787, -1.064, 3.7683, 1.4682, -0.6281, -1.1768, -1.4688, -1.2411, -1.5138, -1.5127, -0.2211, -0.9096], [-1.3682, -1.4052, -0.8576, -0.2211, -1.4712, -1.2528, 3.8044, -1.5207, -1.1759, -1.1649, -1.4801, -1.2538, -1.7007, -1.18, 3.8169, 1.5017, -1.5097, -1.5089, -1.4743, -0.9896, -1.655, -1.1789, 3.8091, 1.4929, -1.5111, -1.5098, -1.4927, 0.8837, -1.273, 0.4415, -1.476, -1.2421, -1.6268, -1.1768, 3.8123, 1.5092, -1.5138, -1.5127, -0.2211, -0.9096], [-0.3272, -0.3038, -0.2139, -0.0587, -0.5039, -0.2087, -0.5039, 2.0203, -0.1825, -0.1907, -0.5044, -0.2098, 1.965, 2.2889, -0.5037, -0.2144, -0.3841, -0.3823, -0.5039, 0.0657, 2.0085, 2.2869, -0.5033, -0.2149, -0.3719, -0.3704, -0.5083, -0.5105, -0.695, -0.7229, -0.5043, -0.2061, 2.0235, 2.2879, -0.5035, -0.2156, -0.3674, -0.3661, -0.0587, 2.5186], [-0.3272, -0.3038, -0.2139, -0.0587, -0.5039, -0.2087, -0.5039, -0.3598, 2.2801, -0.1907, -0.5044, -0.2098, -0.4945, -0.1857, -0.5037, -0.2144, 2.0537, -0.3823, -0.5039, 0.0657, -0.4535, -0.1842, -0.5033, -0.2149, 2.0401, -0.3704, -0.5083, -0.5105, -0.695, -0.7229, -0.5043, -0.2061, -0.4306, -0.1836, -0.5035, -0.2156, 2.0368, -0.3661, -0.0587, 0.0662], [-0.3272, -0.3038, -0.2089, -0.0489, -0.5031, -0.2066, -0.5031, -0.3582, -0.1815, 2.2923, -0.503, -0.2084, -0.4943, -0.1817, -0.5029, -0.2141, -0.385, 2.0551, -0.5028, 0.0694, -0.453, -0.1816, -0.5027, -0.2157, -0.3722, 2.0417, -0.5074, -0.5099, -0.695, -0.7244, -0.5033, -0.2069, -0.4301, -0.1813, -0.503, -0.2154, -0.3675, 2.0382, -0.0489, 0.0688], [1.7496, 1.8442, 2.1997, -2.5646, 1.0929, 1.9355, 1.0929, 1.5604, 1.8032, 1.8083, 1.1077, 1.9347, 1.4892, 1.8037, 1.0885, 1.9264, 1.5767, 1.5771, 1.0983, 2.1829, 1.5258, 1.7995, 1.0878, 1.9347, 1.5652, 1.5647, 1.1115, 1.538, 0.2765, 0.2725, 1.1024, 1.9336, 1.5397, 1.799, 1.0866, 1.9261, 1.5618, 1.5611, 2.4674, 2.046], [1.7496, 1.8442, 2.1997, 2.4674, 1.0929, 1.9355, 1.0929, 1.5604, 1.8032, 1.8083, 1.1077, 1.9347, 1.4892, -2.1544, 1.0885, 1.9407, 1.5767, 1.5771, 1.0983, -2.0177, 1.5258, 1.799, 1.0878, -2.3606, 1.5652, 1.5647, 1.1115, 1.5351, 0.2765, 0.2722, 1.1024, -2.3367, 1.5397, 1.7987, 1.0866, 1.9336, 1.5618, 1.5611, -2.5646, -1.908], [1.7496, 1.8442, -2.6136, -2.5646, 1.0851, -2.3466, 1.0851, 1.5604, -2.1571, -2.1861, 1.1077, -2.3499, 1.4824, 1.8037, 1.0831, -2.3647, 1.572, 1.5602, 1.0983, -2.0436, 1.5206, -2.1492, 1.0836, 1.9341, 1.5616, 1.5547, 1.1115, -2.5566, 0.2765, 0.2632, 1.1024, 1.9206, 1.5354, -2.1545, 1.0832, -2.362, 1.5588, 1.554, -2.5646, -1.908], [-3.1502, -3.2907, -1.954, -0.4885, -3.1289, -3.0578, -3.1289, -3.5086, -2.8926, -2.8486, -3.1511, -3.0588, -3.7675, -2.8943, -3.1292, -3.0261, -3.4365, -3.4391, -3.138, -2.8213, -3.7172, -2.887, -3.1263, -3.0162, -3.4669, -3.4695, -3.1801, -2.4592, 5.3787, 5.385, -3.1413, -3.0677, -3.6784, -2.8853, -3.1243, -3.0151, -3.4803, -3.4824, -0.4885, -2.6215]], "b_1": [-21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6, -21.6], "W_2": [[-9.3988, 27.1312, -4.8388, -4.8688, -4.8688, -4.8688, -4.8688, -3.6086, -3.6086, -4.8472, -4.8472, -4.8472, 11.8818, 11.8818, 11.8818, -1.4884], [-6.3263, -10.3144, -6.2737, 24.1144, -6.3, -6.3, -6.3, 18.9902, -5.0098, -6.2781, -6.2781, -6.2781, 10.4482, 10.4482, 10.4482, -2.8384], [-6.6263, -10.6144, 23.8263, -6.5856, -6.6, -6.6, -6.6, 18.0769, -5.9231, -6.5831, -6.5831, -6.5882, 10.1426, 10.1426, 15.077, -4.7991], [-4.5263, -8.5144, -4.4737, 25.9144, -4.5, -4.5, -4.5, -4.3283, 19.6717, -4.4875, -4.4875, -4.4971, 17.1689, 12.2362, -21.2311, -4.0662], [-6.1412, -6.1502, -9.9088, 24.3002, -6.125, -6.125, -6.125, -12.7722, -4.6031, 17.899, -6.101, -6.1022, 10.6264, 10.6264, 10.6385, -2.0362], [-4.0412, -4.0502, -7.8088, 26.4002, -4.025, -4.025, -4.025, 18.0509, -2.8067, -4.0093, -4.0093, -4.0116, 12.7212, 12.7212, -20.7468, -0.7277], [-6.1412, -6.1502, -9.9088, 24.3002, -6.125, -6.125, -6.125, -4.6031, 11.2278, -6.101, -6.101, -6.1022, 10.6264, 10.6264, 10.6385, -2.0362], [-3.7412, -3.7502, -7.5088, 26.7002, -3.725, -3.725, -3.725, -2.2033, -2.2033, 17.2321, -3.6998, -3.7018, 13.0249, -25.3751, 13.0249, 0.3593], [-6.4412, -6.4502, -10.2088, 24.0002, -6.425, -6.425, -6.425, -5.1738, -5.1738, -6.4078, 14.5333, -6.409, 10.3257, 10.3257, 15.2451, -3.0412], [-6.4412, -6.4502, -10.2088, 24.0002, -6.425, -6.425, -6.425, -5.2059, -5.2059, -6.4084, -6.4084, 14.5266, 10.324, 10.324, 15.2546, -3.1277], [-6.1412, -6.1502, -6.1088, -9.8998, 24.275, -6.125, -6.125, 11.3515, -4.6014, -6.0998, -6.0998, -6.1018, 10.6249, 10.6249, 10.6249, -2.0357], [-1.6271, -1.6549, -1.6229, -5.3951, 28.775, -1.625, -1.625, 20.4315, -0.4078, -1.6094, -1.6094, -1.611, 15.1226, -23.2774, -18.3462, 1.6696], [-6.1271, -6.1549, -6.1229, -9.8951, 24.275, -6.125, -6.125, -7.1006, -4.5978, 14.8343, -6.1008, -6.1012, 10.6272, 10.6272, 10.6356, -2.0222], [-4.0271, -4.0549, -4.0229, -7.7951, 26.375, -4.025, -4.025, -2.7689, -2.7689, 16.9232, -4.0037, -4.0086, 12.7257, 17.6411, -25.6743, -0.64], [-6.1271, -6.1549, -6.1229, -9.8951, 24.275, -6.125, -6.125, -4.597, 11.1897, -6.1, -6.1, -6.1012, 10.6272, 10.6272, 10.6356, -2.0222], [-4.0412, -4.0502, -4.0088, -7.7998, 26.375, -4.025, -4.025, -2.8322, 18.0262, -4.0106, -4.0106, -4.0109, 12.7403, -25.676, 17.6495, -0.7939], [-6.1271, -6.1549, -6.1229, -9.8951, 24.275, -6.125, -6.125, -4.6844, -4.6844, -6.1034, 14.8237, -6.1022, 10.6249, 10.6249, 10.6308, -2.2556], [-6.1271, -6.1549, -6.1229, -9.8951, 24.275, -6.125, -6.125, -4.6867, -4.6867, -6.1052, -6.1052, 14.8259, 10.6278, 10.6278, 10.6491, -2.2565], [-6.0775, -6.1053, -6.0733, -6.0455, -9.8754, 27.5246, -6.0754, 7.3343, -4.5508, -6.0497, -6.0497, -6.0515, 10.6755, 10.6755, 10.6755, -1.981], [-4.2629, -4.3027, -4.2879, -4.2481, -8.0754, 29.3246, -4.2754, -6.1533, 16.967, -4.2624, -4.2624, -4.2667, 12.471, 17.3648, -21.0051, -0.899], [-6.1125, -6.1523, -6.1375, -6.0977, -9.925, -6.125, 24.275, -6.2797, -4.5993, 14.8248, -6.1, -6.1006, 10.6277, 10.6277, 10.6342, -2.0235], [-4.0125, -4.0523, -4.0375, -3.9977, -7.825, -4.025, 26.375, -2.7675, -2.7675, 16.9194, -4.0053, -4.0087, 12.7259, 12.7265, -20.7599, -0.6417], [-6.1125, -6.1523, -6.1375, -6.0977, -9.925, -6.125, 24.275, -4.599, 11.1988, -6.0996, -6.0996, -6.1006, 10.6277, 10.6277, 10.6342, -2.0235], [-4.0271, -4.0549, -4.0229, -3.9951, -7.825, -4.025, 26.375, -2.8343, 18.0323, -4.0101, -4.0101, -4.0093, 12.726, 17.6491, -25.6733, -0.7994], [-6.1125, -6.1523, -6.1375, -6.0977, -9.925, -6.125, 24.275, -4.6479, -4.6479, -6.1019, 14.8197, -6.1014, 10.6259, 10.6259, 10.6305, -2.1517], [-6.1125, -6.1523, -6.1375, -6.0977, -9.925, -6.125, 24.275, -4.6505, -4.6505, -6.1037, -6.1037, 14.82, 10.6284, 10.6284, 10.6411, -2.1511], [-4.7187, 27.2415, -4.7437, -4.7039, -4.7312, -8.9312, -4.7312, -10.9096, -3.2022, -4.7057, -4.7057, -4.707, 12.0203, 12.0203, 12.0203, -0.6248], [-5.0072, 26.9508, -5.0552, -5.0132, -5.0312, -9.2312, -5.0312, -8.748, -6.695, -5.0164, -5.0164, -5.0171, 11.7171, 11.7206, 16.6473, -2.67], [-6.276, -10.318, -6.324, -6.282, -6.3, -6.3, 24.1, 14.9901, -4.8047, -6.2764, -6.2764, -6.2763, 10.4504, 10.4504, 10.4504, -21.7393], [-3.8703, -7.9042, -3.9297, -3.8958, -3.9, -3.9, 26.5, 20.9627, -6.771, -3.8831, -3.8831, -3.8795, 12.8481, -25.551, 12.8711, -19.031], [-29.2457, 6.7204, 6.6949, 6.7288, 6.7246, 6.7246, 2.9246, 0.1696, 8.2469, 6.7503, 6.7503, 6.7487, -14.9244, -14.9244, -14.9244, 10.8118], [-29.5473, 6.4351, 6.3965, 6.4141, 6.4246, 6.4246, 2.6246, 4.5107, 7.6317, 6.4387, 6.4387, 6.4396, -15.2252, -10.3078, -15.2102, 9.734], [-29.2514, 6.7066, 6.7006, 6.7426, 6.7246, 6.7246, 2.9246, 6.9978, 8.2511, 3.6704, 6.75, 6.7493, -14.9224, -14.9224, -14.9171, 10.8254], [-29.5514, 6.4066, 6.4006, 6.4426, 6.4246, 6.4246, 2.6246, 7.6796, 7.6796, 3.3669, 6.4433, 6.4405, -15.2245, -15.2242, -10.3033, 9.8063], [-29.2514, 6.7066, 6.7006, 6.7426, 6.7246, 6.7246, 2.9246, 8.2512, 0.0391, 6.7502, 6.7502, 6.7493, -14.9224, -14.9224, -14.9171, 10.8254], [-29.5629, 6.3973, 6.4121, 6.4519, 6.4246, 6.4246, 2.6246, 7.6157, 4.4615, 6.4396, 6.4396, 6.4393, -15.2166, -15.2252, -10.2988, 9.6503], [-29.2514, 6.7066, 6.7006, 6.7426, 6.7246, 6.7246, 2.9246, 8.2177, 8.2177, 6.7485, 3.6673, 6.7486, -14.9239, -14.9239, -14.9201, 10.7378], [-29.2514, 6.7066, 6.7006, 6.7426, 6.7246, 6.7246, 2.9246, 8.2157, 8.2157, 6.7469, 6.7469, 3.6671, -14.9218, -14.9218, -14.9127, 10.7387], [-2.1263, -6.1144, -2.0737, 28.3144, -2.1, -2.1, -2.1, -1.9283, -1.9283, 21.9125, -2.0875, -2.0971, 14.6362, -18.8311, -18.8311, -1.6662], [-6.7412, -6.7502, -6.7088, -10.4998, 23.675, -6.725, -6.725, -5.5009, -5.5009, 14.2265, -6.717, -6.7203, 10.0155, 14.9435, 14.9435, -3.3672]], "b_2": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "ln_f_gamma": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], "ln_f_beta": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "W_LM": [[0.0, 3.1507, -3.1507, -2.7056, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, 2.9442, 2.9228, 2.9228, 3.0495, 2.9228, 3.0495, 3.0495, 3.3082, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, 2.4669, 2.4381, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.5236, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, 1.7966, 1.8402, 1.8402, 1.9714, 1.8402, 1.9714, 1.9714, 2.1785], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, 2.7791, 2.7236, 2.7236, 2.7966, 2.7236, 2.7967, 2.7966, 2.968, 2.7791, 2.7236, 2.7236, 2.7966, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 1.7304, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.4381, 2.4669, 2.4381, 2.4381, 2.5236, 2.1605, 2.1637, 2.1637, 2.2776, 2.1637, 2.2776, 2.2776, 2.4815], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, 1.7922, 1.8333, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, 1.3609, -0.4266, -0.4266, -0.1912, -0.4266, 1.5873, -0.1912, 0.0219, -0.7248, -0.4266, 1.4485, -0.1912, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, 1.4485, -0.4266, -0.1912, -0.4266, -0.1912, 1.5872, 0.0219, -0.7248, -0.4266, -0.4266, 1.5872, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, 1.4485, -0.1912, -0.4266, -0.1912, -0.1912, 1.7755, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, 1.5872, -0.4266, -0.1912, -0.1912, 0.0219, 1.3609, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, 1.7922, 1.8333, 1.8333, 1.9509, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, 1.8333, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, -0.7248, -0.4266, -0.4266, -0.1912, 1.4485, -0.1912, -0.1912, 0.0219, -0.7248, 1.4485, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, 1.7922, 1.8333, 1.8333, 1.9509, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568], [0.0, 1.3951, -1.3951, 2.0364, 1.5167, 1.6238, 1.6238, 1.7984, -2.2733, -1.9548, -1.9548, -1.7328, 1.2861, 1.3797, 1.3797, 1.5213, 1.2861, 1.3797, 1.3797, 1.5213, 1.2861, 1.3797, 1.3797, 1.5213, 1.2861, 1.3797, 1.3797, 1.5213, 1.2861, 1.3797, 1.3797, 1.5213, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, -1.9151, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, -1.9151, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, -1.9151, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, 1.2774, 1.3735, 1.3735, 1.5161, -2.2268, -1.8985, -1.8985, -1.6616, 1.2774, 1.3735, 1.3735, 1.5161, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, -2.2491, 1.2861, 1.3797, 1.3797, 1.5213, 1.4328, 1.5166, 1.5166, 1.6651, -2.366, -2.0096, -2.0096, -1.7617], [0.0, 1.3951, -1.3951, -1.6348, 1.5167, 1.6238, -2.2733, -1.9548, 1.6238, 1.7984, -1.9548, -1.7328, 1.2861, 1.3797, -2.2491, -1.9151, 1.2861, 1.3797, -2.2491, -1.9151, 1.2861, 1.3797, -2.2491, -1.9151, 1.2861, 1.3797, -2.2491, -1.9151, 1.2861, 1.3797, -2.2491, -1.9151, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.5213, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.5213, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.5213, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.2774, 1.3735, -2.2268, -1.8985, 1.3735, 1.5161, -1.8985, -1.6616, 1.2774, 1.3735, -2.2268, -1.8985, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.3797, 1.2861, 1.3797, -2.2491, -1.9151, 1.4328, 1.5166, -2.366, -2.0096, 1.5166, 1.6651, -2.0096, -1.7617], [0.0, 1.3951, -1.3951, -1.6348, 1.5167, -2.2733, 1.6238, -1.9548, 1.6238, -1.9548, 1.7984, -1.7328, 1.2861, -2.2491, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, -1.9151, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.2774, -2.2268, 1.3735, -1.8985, 1.3735, -1.8985, 1.5161, -1.6616, 1.2774, -2.2268, 1.3735, -1.8985, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.3797, 1.2861, -2.2491, 1.3797, -1.9151, 1.4328, -2.366, 1.5166, -2.0096, 1.5166, -2.0096, 1.6651, -1.7617], [0.0, -0.6113, 0.6113, 0.2008, -0.6245, -0.3248, -0.3248, -0.0782, -0.3248, -0.0782, -0.0782, 0.1575, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.1969, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7248, -0.4266, -0.4266, -0.1912, -0.4266, -0.1912, -0.1912, 0.0219, -0.7248, -0.4266, -0.4266, -0.1912, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.4347, -0.7379, -0.4347, -0.4347, -0.1969, -0.7505, -0.4247, -0.4247, -0.1723, -0.4247, -0.1723, -0.1723, 0.0568]], "b_LM": [-12.0, -12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]}};
+    const VOCABULARY = MODEL_DATA.vocabulary;
+    const FFN_RULES = MODEL_DATA.ffn_rules;
+    const DIM_MEANINGS = MODEL_DATA.dim_meanings;
+    const W = MODEL_DATA.weights;
+
+    function layerNormRow(row, gamma, beta, eps = 1e-5) {
+      const d = row.length;
+      let mean = 0;
+      for (let i = 0; i < d; i++) mean += row[i];
+      mean /= d;
+      let variance = 0;
+      for (let i = 0; i < d; i++) variance += (row[i] - mean) ** 2;
+      variance /= d;
+      const std = Math.sqrt(variance + eps);
+      const norm = row.map((v, i) => gamma[i] * ((v - mean) / std) + beta[i]);
+      return { norm, mean, variance };
+    }
+
+    function matMul(A, B) {
+      const r = A.length, k = A[0].length, c = B[0].length;
+      const out = Array.from({ length: r }, () => new Array(c).fill(0));
+      for (let i = 0; i < r; i++) {
+        for (let p = 0; p < k; p++) {
+          const a = A[i][p];
+          if (a === 0) continue;
+          for (let j = 0; j < c; j++) out[i][j] += a * B[p][j];
+        }
+      }
+      return out;
+    }
+
+    function softmaxArr(arr) {
+      const m = Math.max(...arr);
+      const exps = arr.map((v) => Math.exp(v - m));
+      const s = exps.reduce((a, b) => a + b, 0);
+      return exps.map((v) => v / s);
+    }
+
+    function geluScalar(x) {
+      return 0.5 * x * (1.0 + Math.tanh(Math.sqrt(2.0 / Math.PI) * (x + 0.044715 * x * x * x)));
+    }
+
+    function runForwardPass(tokens, strategy = "greedy", temperature = 1.0, ablateHead1 = false) {
+      const ids = tokens.map((t) => VOCABULARY.indexOf(t));
+      const T = ids.length;
+      const tokEmb = ids.map((id) => [...W.W_E[id]]);
+      const posEmb = ids.map((_, pos) => [...W.W_P[pos]]);
+      const h0 = tokEmb.map((r, i) => r.map((v, d) => v + posEmb[i][d]));
+      const ln1 = h0.map((r) => layerNormRow(r, W.ln1_gamma, W.ln1_beta).norm);
+
+      const Q = matMul(ln1, W.W_Q);
+      const K = matMul(ln1, W.W_K);
+      const Vm = matMul(ln1, W.W_V);
+
+      const headWeights = [];
+      const concat = Array.from({ length: T }, () => new Array(16).fill(0));
+      for (let h = 0; h < 4; h++) {
+        const cs = h * 4;
+        const attnMat = Array.from({ length: T }, () => new Array(T).fill(0));
+        for (let i = 0; i < T; i++) {
+          const scores = new Array(T).fill(-1e9);
+          for (let j = 0; j <= i; j++) {
+            let dot = 0;
+            for (let d = 0; d < 4; d++) dot += Q[i][cs + d] * K[j][cs + d];
+            scores[j] = dot / 2.0;
+          }
+          const probs = softmaxArr(scores);
+          attnMat[i] = probs;
+          if (!(ablateHead1 && h === 1)) {
+            for (let d = 0; d < 4; d++) {
+              let val = 0;
+              for (let j = 0; j <= i; j++) val += probs[j] * Vm[j][cs + d];
+              concat[i][cs + d] = val;
+            }
+          }
+        }
+        headWeights.push(attnMat);
+      }
+
+      const attnOut = matMul(concat, W.W_O);
+      const h1 = h0.map((r, i) => r.map((v, d) => v + attnOut[i][d]));
+      const ln2 = h1.map((r) => layerNormRow(r, W.ln2_gamma, W.ln2_beta).norm);
+
+      const z2Last = ln2[T - 1];
+      const ffnPre = new Array(40).fill(0);
+      const ffnAct = new Array(40).fill(0);
+      for (let j = 0; j < 40; j++) {
+        let dot = W.b_1[j];
+        for (let d = 0; d < 16; d++) dot += z2Last[d] * W.W_1[d][j];
+        ffnPre[j] = dot;
+        ffnAct[j] = geluScalar(dot);
+      }
+
+      const ffnOutLast = new Array(16).fill(0);
+      for (let j = 0; j < 40; j++) {
+        if (Math.abs(ffnAct[j]) < 1e-9) continue;
+        for (let d = 0; d < 16; d++) ffnOutLast[d] += ffnAct[j] * W.W_2[j][d];
+      }
+      const h2Last = h1[T - 1].map((v, d) => v + ffnOutLast[d]);
+      const lnFLast = layerNormRow(h2Last, W.ln_f_gamma, W.ln_f_beta).norm;
+
+      const rawLogits = new Array(128).fill(0);
+      for (let v = 0; v < 128; v++) {
+        let dot = W.b_LM[v];
+        for (let d = 0; d < 16; d++) dot += lnFLast[d] * W.W_LM[d][v];
+        rawLogits[v] = dot;
+      }
+
+      let scaledLogits = rawLogits.map((l) => l / temperature);
+      if (strategy === "top_k") {
+        const sorted = scaledLogits.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
+        const keep = new Set(sorted.slice(0, 4).map((x) => x[1]));
+        scaledLogits = scaledLogits.map((v, i) => (keep.has(i) ? v : -1e9));
+      }
+      const probs = softmaxArr(scaledLogits);
+
+      let predictedId = 0;
+      if (strategy === "greedy") {
+        let best = -1;
+        for (let v = 0; v < 128; v++) {
+          if (probs[v] > best) { best = probs[v]; predictedId = v; }
+        }
+      } else {
+        const r = Math.random();
+        let cum = 0;
+        for (let v = 0; v < 128; v++) {
+          cum += probs[v];
+          if (r <= cum) { predictedId = v; break; }
+        }
+      }
+
+      let bestNeuron = 0, bestAct = -1e9;
+      ffnAct.forEach((v, j) => { if (v > bestAct) { bestAct = v; bestNeuron = j; } });
+
+      return {
+        tokens, ids, T,
+        tokEmbLast: tokEmb[T - 1],
+        posEmbLast: posEmb[T - 1],
+        h0Last: h0[T - 1],
+        ln1Last: ln1[T - 1],
+        headWeights,
+        attnOutLast: attnOut[T - 1],
+        h1Last: h1[T - 1],
+        ln2Last: z2Last,
+        ffnPre, ffnAct, ffnOutLast,
+        h2Last, lnFLast,
+        rawLogits, probs,
+        predictedId,
+        predictedToken: VOCABULARY[predictedId],
+        predictedProb: probs[predictedId],
+        bestNeuron, bestAct
+      };
+    }
+
+    let initialTokens = ["<BOS>"];
+    let currentTokens = ["<BOS>"];
+    let historyLog = [];
+    let selectedHead = 1;
+    let autoTimer = null;
+
+    function stopAuto() {
+      if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+        document.getElementById("btnPlay").textContent = "▶ Auto-Play";
+      }
+    }
+
+    function resetToPrompt(promptStr) {
+      stopAuto();
+      initialTokens = promptStr.trim().split(/\s+/);
+      currentTokens = [...initialTokens];
+      historyLog = [];
+      renderDashboard();
+    }
+
+    function stepForward() {
+      const lastTok = currentTokens[currentTokens.length - 1];
+      if (lastTok === "<EOS>" || currentTokens.length >= 12) {
+        stopAuto();
+        return;
+      }
+      const strategy = document.getElementById("strategySelect").value;
+      const temp = parseFloat(document.getElementById("tempSlider").value);
+      const ablate = document.getElementById("ablateHead1").checked;
+      const trace = runForwardPass(currentTokens, strategy, temp, ablate);
+
+      historyLog.push({
+        step: historyLog.length + 1,
+        context: [...currentTokens],
+        neuron: trace.bestAct > 0.1 ? `N${String(trace.bestNeuron).padStart(2, "0")}` : "None",
+        dim15: trace.attnOutLast[15],
+        predictedToken: trace.predictedToken,
+        predictedId: trace.predictedId,
+        prob: trace.predictedProb
+      });
+      currentTokens.push(trace.predictedToken);
+      if (trace.predictedToken === "<EOS>" || currentTokens.length >= 12) {
+        stopAuto();
+      }
+      renderDashboard();
+    }
+
+    function stepBack() {
+      stopAuto();
+      if (currentTokens.length > initialTokens.length) {
+        currentTokens.pop();
+        historyLog.pop();
+        renderDashboard();
+      }
+    }
+
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderDashboard() {
+      const strategy = document.getElementById("strategySelect").value;
+      const temp = parseFloat(document.getElementById("tempSlider").value);
+      const ablate = document.getElementById("ablateHead1").checked;
+      document.getElementById("tempLabel").textContent = temp.toFixed(1);
+
+      const isTerminal = currentTokens[currentTokens.length - 1] === "<EOS>" || currentTokens.length >= 12;
+      const trace = runForwardPass(currentTokens, strategy, temp, ablate);
+
+      document.getElementById("btnPrev").disabled = currentTokens.length <= initialTokens.length;
+      document.getElementById("btnNext").disabled = isTerminal;
+      document.getElementById("stepCounterLabel").textContent =
+        `Forward Pass #${historyLog.length + 1} | Current Length T = ${trace.T} / 12`;
+
+      // 1. Token Tape
+      const tape = document.getElementById("tokenTape");
+      tape.innerHTML = "";
+      currentTokens.forEach((tok, idx) => {
+        const id = VOCABULARY.indexOf(tok);
+        const chip = document.createElement("div");
+        chip.className = `tok-chip ${idx >= initialTokens.length ? "generated" : ""} ${idx === trace.T - 1 ? "active-pos" : ""}`;
+        chip.innerHTML = `<span class="tok-pos">pos ${idx}</span><strong>${esc(tok)}</strong><span class="tok-id">ID=${id}</span>`;
+        tape.appendChild(chip);
+      });
+      if (!isTerminal) {
+        const pred = document.createElement("div");
+        pred.className = "tok-chip next-pred";
+        pred.innerHTML = `<span>+ Next Prediction →</span><strong>${esc(trace.predictedToken)}</strong><span>(ID=${trace.predictedId} | ${(trace.predictedProb * 100).toFixed(2)}%)</span>`;
+        tape.appendChild(pred);
+      }
+
+      // 2. 8-Stage Pipeline Boxes
+      const stages = [
+        ["STAGE 1", "Tokenize", `IDs [${trace.T}]`],
+        ["STAGE 2", "W_E + W_P", `h⁽⁰⁾ [${trace.T}, 16]`],
+        ["STAGE 3", "LayerNorm 1", `||z⁽¹⁾||₂ = 4.000`],
+        ["STAGE 4", "4-Head Attn", `Dim15 = ${trace.attnOutLast[15] >= 0 ? "+" : ""}${trace.attnOutLast[15].toFixed(2)}`],
+        ["STAGE 5", "LayerNorm 2", `||z⁽²⁾||₂ = 4.000`],
+        ["STAGE 6", "FFN (d_ff=40)", trace.bestAct > 0.1 ? `N${String(trace.bestNeuron).padStart(2, "0")} (+${trace.bestAct.toFixed(2)})` : "No rule > 0.90"],
+        ["STAGE 7", "LN_f & W_LM", `Logits [128]`],
+        ["STAGE 8", "Softmax/Append", `'${esc(trace.predictedToken)}' (${(trace.predictedProb * 100).toFixed(1)}%)`]
+      ];
+      document.getElementById("stageFlow").innerHTML = stages.map(([n, title, sh]) => `
+        <div class="stage-box">
+          <div class="st-num">${n}</div>
+          <div class="st-name">${title}</div>
+          <div class="st-shape">${sh}</div>
+        </div>
+      `).join("");
+
+      // 3. Stage 7 & 8 Top-8 Logits Table
+      const topCandidates = trace.probs
+        .map((p, id) => ({ id, tok: VOCABULARY[id], logit: trace.rawLogits[id], prob: p }))
+        .sort((a, b) => b.prob - a.prob)
+        .slice(0, 8);
+
+      document.getElementById("logitsTableContainer").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Token (ID)</th>
+              <th class="num">Raw Logit</th>
+              <th class="num">Logit / τ</th>
+              <th style="width:38%;">Probability Bar</th>
+              <th class="num">Softmax %</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${topCandidates.map((c, idx) => {
+              const isWin = c.id === trace.predictedId;
+              const pct = (c.prob * 100).toFixed(2);
+              return `
+                <tr style="${isWin ? "font-weight:700;color:var(--success);" : ""}">
+                  <td>#${idx + 1}</td>
+                  <td>'${esc(c.tok)}' (${c.id})</td>
+                  <td class="num">${c.logit >= 0 ? "+" : ""}${c.logit.toFixed(3)}</td>
+                  <td class="num">${(c.logit / temp) >= 0 ? "+" : ""}${(c.logit / temp).toFixed(3)}</td>
+                  <td>
+                    <div class="bar-track">
+                      <div class="bar-fill ${isWin ? "winner" : ""}" style="width:${Math.max(2, c.prob * 100)}%"></div>
+                    </div>
+                  </td>
+                  <td class="num">${pct}%</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // 4. Stage 4 Causal Self-Attention Matrix
+      const headDescriptions = [
+        "Head 0 (Cols 0..3): Local Syntactic Constituency — matches POS roles (Ctrl, Det, Adj, SubjNoun).",
+        "Head 1 (Cols 4..7): Long-Range Prepositional Router — Determiner 'the' queries past Preposition 'on'/'in' and writes +15.44 to Dim 15.",
+        "Head 2 (Cols 8..11): Semantic Domain Persistence — tracks Physical, Academic, AI, and Medical domain signals.",
+        "Head 3 (Cols 12..15): 3-Bit Hypercube & Astronomy Head — tracks lexical sub-identity corners (±2.4)."
+      ];
+      document.getElementById("headTabs").innerHTML = [0, 1, 2, 3].map((h) => `
+        <button class="head-tab ${selectedHead === h ? "active" : ""}" onclick="window.setHead(${h})">Head ${h}</button>
+      `).join("");
+      document.getElementById("headRoleSubtitle").textContent = headDescriptions[selectedHead];
+
+      const mat = trace.headWeights[selectedHead];
+      document.getElementById("attentionMatrixContainer").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Query \ Key</th>
+              ${trace.tokens.map((t, j) => `<th class="num">[${j}] ${esc(t)}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+            ${trace.tokens.map((t, i) => `
+              <tr style="${i === trace.T - 1 ? "background:rgba(56,189,248,0.08);font-weight:700;" : ""}">
+                <td>[${i}] ${esc(t)}</td>
+                ${trace.tokens.map((_, j) => {
+                  if (j > i) return `<td class="num" style="color:var(--muted);opacity:0.4;">MASK (-∞)</td>`;
+                  const pct = mat[i][j] * 100;
+                  const bg = `rgba(56, 189, 248, ${(mat[i][j] * 0.45).toFixed(2)})`;
+                  return `<td class="num" style="background:${bg};">${pct.toFixed(1)}%</td>`;
+                }).join("")}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // 5. Stage 6 FFN Key-Value Memory Table
+      const topFfn = trace.ffnPre.map((pre, j) => ({
+        j,
+        cos: pre / 24.0 + 0.90,
+        pre,
+        act: trace.ffnAct[j],
+        rule: FFN_RULES[j]
+      })).sort((a, b) => b.pre - a.pre).slice(0, 7);
+
+      document.getElementById("ffnTableContainer").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Neuron</th>
+              <th>Trigger Context (Key u_j)</th>
+              <th>Target</th>
+              <th class="num">cos(θ_j)</th>
+              <th class="num">ffn_pre</th>
+              <th class="num">GELU(m_j)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${topFfn.map((item) => {
+              const fired = item.cos > 0.90;
+              return `
+                <tr style="${fired ? "color:var(--success);font-weight:700;" : "color:var(--muted);"}">
+                  <td>N${String(item.j).padStart(2, "0")}</td>
+                  <td>${esc(item.rule.context.join(" "))}</td>
+                  <td>'${esc(item.rule.target)}'</td>
+                  <td class="num">${item.cos.toFixed(4)}</td>
+                  <td class="num">${item.pre >= 0 ? "+" : ""}${item.pre.toFixed(2)}</td>
+                  <td class="num">${item.act >= 0 ? "+" : ""}${item.act.toFixed(2)}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // 6. 16D Residual Stream Evolution
+      const shortDimNames = [
+        "D0:Ctrl", "D1:Det", "D2:Adj", "D3:Subj", "D4:Verb", "D5:Prep", "D6:Obj",
+        "D7:Phys", "D8:Acad", "D9:AI", "D10:Med", "D11:Astro",
+        "D12:Bit0", "D13:Bit1", "D14:Bit2", "D15:Ctx"
+      ];
+      const vecRows = [
+        ["W_E[t]", trace.tokEmbLast],
+        ["h⁽⁰⁾ = W_E+W_P", trace.h0Last],
+        ["z⁽¹⁾ = LN₁(h⁽⁰⁾)", trace.ln1Last],
+        ["AttnOut", trace.attnOutLast],
+        ["h⁽¹⁾ = h⁽⁰⁾+Attn", trace.h1Last],
+        ["z⁽²⁾ = LN₂(h⁽¹⁾)", trace.ln2Last],
+        ["FFNOut", trace.ffnOutLast],
+        ["LN_f(h⁽²⁾)", trace.lnFLast]
+      ];
+      document.getElementById("residualTableContainer").innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Stage Vector</th>
+              ${shortDimNames.map((n, d) => `<th class="num" title="${esc(DIM_MEANINGS[d])}">${n}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+            ${vecRows.map(([label, vec]) => `
+              <tr>
+                <td style="font-weight:600;white-space:nowrap;">${label}</td>
+                ${vec.map((v) => {
+                  const color = Math.abs(v) > 1.5 ? (v > 0 ? "color:var(--primary);font-weight:700;" : "color:var(--danger);font-weight:700;") : "color:var(--muted);";
+                  return `<td class="num" style="${color}">${v >= 0 ? "+" : ""}${v.toFixed(2)}</td>`;
+                }).join("")}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+      // 7. Step History Log
+      if (historyLog.length === 0) {
+        document.getElementById("historyLogContainer").innerHTML =
+          `<div style="color:var(--muted);padding:8px;">Click <strong>"Step +1: Predict &amp; Append Next Token ▶"</strong> to observe each token prediction and sequence append step.</div>`;
+      } else {
+        document.getElementById("historyLogContainer").innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Input Context (Length T)</th>
+                <th>Dim 15</th>
+                <th>Active FFN</th>
+                <th>Predicted Token</th>
+                <th class="num">Prob</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${historyLog.map((h) => `
+                <tr>
+                  <td>#${h.step}</td>
+                  <td>${esc(h.context.join(" "))}</td>
+                  <td class="num">${h.dim15 >= 0 ? "+" : ""}${h.dim15.toFixed(2)}</td>
+                  <td>${h.neuron}</td>
+                  <td style="color:var(--success);font-weight:700;">+ '${esc(h.predictedToken)}' (ID=${h.predictedId})</td>
+                  <td class="num">${(h.prob * 100).toFixed(2)}%</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+
+    window.setHead = (h) => {
+      selectedHead = h;
+      renderDashboard();
+    };
+
+    // Populate 128-token drawer
+    const drawer = document.getElementById("vocabDrawer");
+    VOCABULARY.forEach((tok, id) => {
+      const pill = document.createElement("span");
+      pill.className = "vocab-pill";
+      pill.textContent = `${id}:${tok}`;
+      pill.title = `Click to append '${tok}' (ID=${id}) to current context`;
+      pill.addEventListener("click", () => {
+        if (currentTokens.length < 12) {
+          currentTokens.push(tok);
+          renderDashboard();
+        }
+      });
+      drawer.appendChild(pill);
+    });
+
+    document.getElementById("presetSelect").addEventListener("change", (e) => resetToPrompt(e.target.value));
+    document.getElementById("btnReset").addEventListener("click", () => resetToPrompt(document.getElementById("presetSelect").value));
+    document.getElementById("btnPrev").addEventListener("click", stepBack);
+    document.getElementById("btnNext").addEventListener("click", stepForward);
+    document.getElementById("btnPlay").addEventListener("click", () => {
+      if (autoTimer) {
+        stopAuto();
+      } else {
+        document.getElementById("btnPlay").textContent = "⏸ Pause";
+        autoTimer = setInterval(stepForward, 900);
+      }
+    });
+    document.getElementById("strategySelect").addEventListener("change", renderDashboard);
+    document.getElementById("tempSlider").addEventListener("input", renderDashboard);
+    document.getElementById("ablateHead1").addEventListener("change", renderDashboard);
+
+    resetToPrompt("<BOS>");
+  </script>
+</body>
+</html>
